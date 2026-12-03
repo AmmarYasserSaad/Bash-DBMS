@@ -1,23 +1,24 @@
 #!/bin/bash
 
-DB_PATH="$HOME/DBMS/databases"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+DB_PATH="$SCRIPT_DIR/databases"
 mkdir -p "$DB_PATH"
 createDatabase()
 {
     local name=""
 
-    while [[ -z "$name" || -d "$HOME/DBMS/databases/$name" ]]; do
+    while [[ -z "$name" || -d "$DB_PATH/$name" ]]; do
         read -rp "Enter database name: " name
 
         if [[ -z "$name" ]]; then
             echo "Error: Database name cannot be empty."
 
-        elif [[ -d "$HOME/DBMS/databases/$name" ]]; then
+        elif [[ -d "$DB_PATH/$name" ]]; then
             echo "Database '$name' already exists! Try another name."
             name=""
 
         else
-            mkdir -p "$HOME/DBMS/databases/$name"
+            mkdir -p "$DB_PATH/$name"
             echo "Database '$name' created successfully."
 	    break
         fi
@@ -26,9 +27,16 @@ createDatabase()
 
 listDatabases()
 {
-    if [[ -d "$DB_PATH" ]] && [[ -n "$(ls -A "$DB_PATH")" ]]; then
-        ls "$DB_PATH"
-    else
+    local found=false
+
+    for db in "$DB_PATH"/*/; do
+        if [[ -d "$db" ]]; then
+            echo "$(basename "$db")"
+            found=true
+        fi
+    done
+
+    if [[ "$found" == false ]]; then
         echo "No databases found."
     fi
 }
