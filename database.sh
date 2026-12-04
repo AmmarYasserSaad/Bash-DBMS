@@ -3,6 +3,12 @@
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 DB_PATH="$SCRIPT_DIR/databases"
 mkdir -p "$DB_PATH"
+
+isValidDatabaseName()
+{
+    [[ "$1" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]]
+}
+
 createDatabase()
 {
     local name=""
@@ -13,13 +19,22 @@ createDatabase()
         if [[ -z "$name" ]]; then
             echo "Error: Database name cannot be empty."
 
+        elif ! isValidDatabaseName "$name"; then
+            echo "Invalid database name! Use letters, numbers, and underscores, starting with a letter or underscore."
+            name=""
+
         elif [[ -d "$DB_PATH/$name" ]]; then
             echo "Database '$name' already exists! Try another name."
             name=""
 
         else
-            mkdir -p "$DB_PATH/$name"
-            echo "Database '$name' created successfully."
+            if mkdir -p -- "$DB_PATH/$name"; then
+                echo "Database '$name' created successfully."
+            else
+                echo "Error: Could not create database '$name'."
+                echo "Filesystem failure"
+                return 1
+            fi
 	    break
         fi
     done
@@ -47,6 +62,11 @@ local name
 
     read -rp "Enter database name: " name
 
+    if ! isValidDatabaseName "$name"; then
+        echo "Invalid database name! Use letters, numbers, and underscores, starting with a letter or underscore."
+        return 1
+    fi
+
     if [[ -d "$DB_PATH/$name" ]]; then
         CURRENT_DB="$DB_PATH/$name"
         echo "Connected to '$name' successfully."
@@ -62,12 +82,22 @@ dropDatabase()
 
     read -rp "Enter database name to delete: " name
 
+    if ! isValidDatabaseName "$name"; then
+        echo "Invalid database name! Use letters, numbers, and underscores, starting with a letter or underscore."
+        return 1
+    fi
+
     if [[ -d "$DB_PATH/$name" ]]; then
         read -rp "Are you sure you want to delete '$name'? (y/n): " confirm
 
         if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
-            rm -r -- "$DB_PATH/$name"
-            echo "Database deleted successfully."
+            if rm -r -- "$DB_PATH/$name"; then
+                echo "Database deleted successfully."
+            else
+                echo "Error: Could not delete database '$name'."
+                echo "Filesystem failure"
+                return 1
+            fi
         else
             echo "Deletion cancelled."
         fi

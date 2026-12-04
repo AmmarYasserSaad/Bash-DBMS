@@ -198,19 +198,39 @@ createTable()
     fi
 
     # 8. Write metadata
+    local metadata_line
+
     for ((i = 0; i < num_columns; i++)); do
+        metadata_line="${columns[i]}:${types[i]}"
 
         if (( i + 1 == pk_choice )); then
-            printf '%s:%s:PK\n' "${columns[i]}" "${types[i]}" >> "$table_dir/metadata"
-        else
-            printf '%s:%s\n' "${columns[i]}" "${types[i]}" >> "$table_dir/metadata"
+            metadata_line+=":PK"
         fi
 
+        if ! printf '%s\n' "$metadata_line" >> "$table_dir/metadata"; then
+            echo "Error: Could not write table metadata!"
+            echo "Filesystem failure"
+
+            if ! rm -r -- "$table_dir"; then
+                echo "Error: Could not remove the incomplete table!"
+            fi
+
+            return 1
+        fi
     done
 
     echo
     echo "Table '$table_name' created successfully!"
     echo "Primary key: ${columns[pk_choice-1]}"
+}
+
+isTableDirectory()
+{
+    local table_dir="$1"
+
+    [[ -d "$table_dir" &&
+       -f "$table_dir/metadata" &&
+       -f "$table_dir/data" ]]
 }
 
 listTables()
@@ -228,7 +248,7 @@ listTables()
 
     for table_dir in "$current_db"/*; do
 
-        if [[ -d "$table_dir" ]]; then
+        if isTableDirectory "$table_dir"; then
             echo "- $(basename "$table_dir")"
             found=true
         fi
@@ -258,8 +278,8 @@ dropTable()
         return 1
     fi
 
-    if [[ ! -d "$current_db/$table_name" ]]; then
-        echo "Table does not exist!"
+    if ! isTableDirectory "$current_db/$table_name"; then
+        echo "Table does not exist or is incomplete!"
         return 1
     fi
 
@@ -306,9 +326,7 @@ getTable()
 
     TABLE_DIR="$current_db/$table_name"
 
-    if [[ ! -d "$TABLE_DIR" ||
-          ! -f "$TABLE_DIR/metadata" ||
-          ! -f "$TABLE_DIR/data" ]]; then
+    if ! isTableDirectory "$TABLE_DIR"; then
         echo "Table does not exist or is incomplete!"
         TABLE_DIR=""
         return 1
@@ -425,10 +443,33 @@ validateValue()
 }
 
 
+normalizeIntegerKey()
+{
+    local -n key_ref="$1"
+    local digits="${key_ref#-}"
+    local sign=""
+
+    if [[ "$key_ref" == -* ]]; then
+        sign="-"
+    fi
+
+    # Remove the leading zeros without converting the key to a Bash integer.
+    digits="${digits#"${digits%%[!0]*}"}"
+
+    if [[ -z "$digits" ]]; then
+        key_ref="0"
+    else
+        key_ref="$sign$digits"
+    fi
+}
+
+
 # Check whether primary key already exists
 primaryKeyExists()
 {
     local pk_value="$1"
+    local datatype="${2:-string}"
+    local stored_key
     local line
     local -a fields
 
@@ -436,8 +477,20 @@ primaryKeyExists()
 
         IFS='|' read -r -a fields <<< "$line"
 
-        if (( ${#fields[@]} == ${#TABLE_COLUMNS[@]} )) &&
-           [[ "${fields[TABLE_PK_INDEX]}" == "$pk_value" ]]; then
+        if (( ${#fields[@]} != ${#TABLE_COLUMNS[@]} )); then
+            continue
+        fi
+
+        stored_key="${fields[TABLE_PK_INDEX]}"
+
+        # Older rows may have integer keys that were saved with leading zeros.
+        if [[ "$datatype" == "int" &&
+              ( "$stored_key" == 0?* || "$stored_key" == -0* ) &&
+              "$stored_key" =~ ^-?[0-9]+$ ]]; then
+            normalizeIntegerKey stored_key
+        fi
+
+        if [[ "$stored_key" == "$pk_value" ]]; then
             return 0
         fi
 
@@ -482,7 +535,11 @@ insertRecord()
             # Check primary key
             if (( i == TABLE_PK_INDEX )); then
 
-                if primaryKeyExists "$value"; then
+                if [[ "${TABLE_TYPES[i]}" == "int" ]]; then
+                    normalizeIntegerKey value
+                fi
+
+                if primaryKeyExists "$value" "${TABLE_TYPES[i]}"; then
                     echo "Error: Primary key already exists!"
                     continue
                 fi
