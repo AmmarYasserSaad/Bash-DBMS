@@ -20,6 +20,6 @@ Databases are stored locally in `databases/`. Each table has a `metadata` file f
 
 | Script | Guide |
 | --- | --- |
-| `main.sh` | [Startup and the main menu](../readme.md/main.md) |
-| `database.sh` | [Database operations and storage](../readme.md/database.md) |
-| `table.sh` | [Table setup and record operations](../readme.md/table.md) |
+| `main.sh` | [Startup and the main menu](docs/main.md) |
+| `database.sh` | [Database operations and storage](docs/database.md) |
+| `table.sh` | [Table setup and record operations](docs/table.md) |
