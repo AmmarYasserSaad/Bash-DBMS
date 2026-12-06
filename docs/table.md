@@ -102,4 +102,4 @@ To try input validation, enter `abc` at an `int` prompt or `Mona|Ali` at a `stri
 
 - Update and Delete match the stored key text. Use the displayed key, such as `8`, for those operations.
 - Update and delete check the final move, but an earlier failed write to the temporary file can still leave partial data.
-- The display reserves a minimum width of 20 characters for each field. A field wider than that can shift the printed borders.
+- The display reserves a minimum width of 30 characters for each field. A field wider than that can shift the printed borders.

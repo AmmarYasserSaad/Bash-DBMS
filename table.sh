@@ -638,6 +638,10 @@ selectRecord()
 {
     local current_db="$1"
     local line
+    local cell_width=30
+    local border="+"
+    local segment
+    local i
     local -a fields
 
     if ! getTable "$current_db"; then
@@ -653,25 +657,19 @@ selectRecord()
         return 0
     fi
 
-    echo
-
-    # Print table separator
+    # Build the border with room for the spaces on either side of a cell.
+    printf -v segment '%*s' "$((cell_width + 2))" ''
+    segment="${segment// /-}"
     for ((i = 0; i < ${#TABLE_COLUMNS[@]}; i++)); do
-        printf "+----------------------"
+        border+="$segment+"
     done
-    printf "+\n"
+    printf '\n%s\n' "$border"
 
     # Print column names
     for col in "${TABLE_COLUMNS[@]}"; do
-        printf "| %-20s " "$col"
+        printf '| %-*s ' "$cell_width" "$col"
     done
-    printf "|\n"
-
-    # Print separator
-    for ((i = 0; i < ${#TABLE_COLUMNS[@]}; i++)); do
-        printf "+----------------------"
-    done
-    printf "+\n"
+    printf '|\n%s\n' "$border"
 
     # Print records
     while IFS= read -r line || [[ -n "$line" ]]; do
@@ -684,18 +682,14 @@ selectRecord()
         fi
 
         for value in "${fields[@]}"; do
-            printf "| %-20s " "$value"
+            printf '| %-*s ' "$cell_width" "$value"
         done
 
         printf "|\n"
 
     done < "$TABLE_DIR/data"
 
-    # Final separator
-    for ((i = 0; i < ${#TABLE_COLUMNS[@]}; i++)); do
-        printf "+----------------------"
-    done
-    printf "+\n"
+    printf '%s\n' "$border"
 }
 
 deleteRecord()
