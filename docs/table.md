@@ -15,6 +15,10 @@
 | 7 | `updateRecord` | Find a row by primary key and change one non-key column. |
 | 8 | `return` | Leave the table menu and go back to the main menu. |
 
+Insert, Delete, and Update show the `|r` shortcut above the table name prompt. Type `|r` and press Enter at any prompt in those operations to cancel and return to the table menu. An insert or update cancelled midway discards the values entered so far before writing any rows.
+
+Invalid choices and values, including duplicate primary keys, appear on the next line. In an interactive terminal, the script waits one second, then leaves a blank line before the next prompt or menu.
+
 ## How a table is stored
 
 `createTable` checks that the database directory exists, rejects duplicate table and column names, and collects the column count, names, types, and primary-key choice. Table and column names start with a letter or `_`, followed by letters, digits, or `_`. The datatypes are `int` and `string`.
@@ -47,11 +51,11 @@ After adding two rows, `databases/school/students/data` can contain:
 | `getTable` | Prompts for a table name, validates it, and calls `isTableDirectory` before using the path in `TABLE_DIR`. |
 | `loadTableMetadata` | Reads the schema into `TABLE_COLUMNS` and `TABLE_TYPES`. Rejects invalid column names, types, duplicate columns, and schemas without exactly one primary key. |
 | `TABLE_PK_INDEX` | Stores the zero-based position of the primary-key column. It is `0` when the first column is the key. |
-| `validateValue` | Rejects empty values. For `int`, accepts digits with an optional leading minus sign. For `string`, rejects `|` because it is the row separator. |
+| `validateValue` | Rejects empty values. For `int`, accepts digits with an optional leading minus sign. For `string`, rejects `\|` because it is the row separator. |
 | `normalizeIntegerKey` | Removes leading zeros from an integer key, so `08` becomes `8` and `-0` becomes `0`. |
 | `loadTableKeys` | Loads the selected table's keys for Insert. It normalizes integer keys from older rows and reports a conflict if two stored keys are equivalent. |
 | `TABLE_KEYS` and `TABLE_KEYS_DIR` | Hold the keys for one table in memory and record which table was loaded. The path also marks an empty table as loaded. |
-| `primaryKeyExists` | Scans for an exact match to the stored key when updating or deleting a record. |
+| `findRecordKey` | Finds the stored key for Update or Delete. Integer keys are compared in normalized form, and string keys use exact text. |
 
 ## What each operation does
 
@@ -60,8 +64,14 @@ After adding two rows, `databases/school/students/data` can contain:
 - **Drop.** `dropTable` checks the name and required files before asking for confirmation. It runs `rm -r --` after `y` or `Y` and checks the command's result before printing success.
 - **Insert.** `insertRecord` loads the schema and prompts for a value for each column. It retries an invalid value and checks the primary key in `TABLE_KEYS` before appending the row to `data`. It removes leading zeros from integer keys before checking and saving them. String keys are compared exactly as entered. The new key is added to the array after the append succeeds.
 - **Select.** `selectRecord` loads the schema and prints the field values in a bordered table. It warns and skips rows with an unexpected number of fields. An empty file produces `Table is empty!`
-- **Delete.** `deleteRecord` validates the entered key and checks for a match. It writes the other rows to a temporary file in the table directory, then uses `mv` to replace `data`.
-- **Update.** `updateRecord` validates the key and checks for a match. It numbers the non-key columns and uses `editable_columns` to map the chosen option to a field index. It validates the new value, copies the rows with the selected field changed into a temporary file, then uses `mv` to replace `data`.
+- **Delete.** `deleteRecord` validates the entered key and finds the matching row. It rewrites the table without that row.
+- **Update.** `updateRecord` validates the key and finds the matching row. It numbers the non-key columns and uses `editable_columns` to map the chosen option to a field index. It validates the new value before rewriting the table with the selected field changed.
+
+## How Update and Delete save changes
+
+For an integer key, entering `08` finds a row stored with `8`, and entering `8` also finds an older row stored with `08`. An update keeps the row's stored key spelling. If both forms already exist in the same table, the operation reports multiple matches and leaves the data in place.
+
+Both operations write a complete replacement to a temporary file beside `data`. The script checks the source read and each write before using `mv` to replace the original. If the rewrite or move fails, it reports `Filesystem failure` and attempts to remove the temporary file. For example, if writing the mouse row fails while updating the keyboard row, the original file still contains both rows with their original values.
 
 ## How the primary-key cache works
 
@@ -82,7 +92,7 @@ Start in the table menu for the `school` database. Create a new `students` table
 | Column 3 name and datatype | `score`, then `1` for `int` |
 | Primary key column number | `1` for `id` |
 
-Use the following menu choices. In an interactive terminal, choices `2` and `5` keep the results on screen and prompt you to press Enter before the table menu redraws.
+Use the following menu choices. In an interactive terminal, choices `2` and `5` keep the results on screen until you press Enter. The table menu then redraws after a blank line.
 
 | Choice | Inputs after the choice | Expected result |
 | --- | --- | --- |
@@ -100,6 +110,4 @@ To try input validation, enter `abc` at an `int` prompt or `Mona|Ali` at a `stri
 
 ## Current edge cases
 
-- Update and Delete match the stored key text. Use the displayed key, such as `8`, for those operations.
-- Update and delete check the final move, but an earlier failed write to the temporary file can still leave partial data.
 - The display reserves a minimum width of 30 characters for each field. A field wider than that can shift the printed borders.

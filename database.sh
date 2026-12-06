@@ -4,6 +4,49 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 DB_PATH="$SCRIPT_DIR/databases"
 mkdir -p "$DB_PATH"
 
+pauseAfterMessage()
+{
+    if [[ -t 0 && -t 1 ]]; then
+        sleep 1
+    fi
+
+    printf '\n'
+}
+
+pauseMenuOutput()
+{
+    local input
+
+    if [[ -t 0 && -t 1 ]]; then
+        printf '\nPress Enter to return...'
+        IFS= read -r input || return 0
+        printf '\n'
+    fi
+}
+
+showInvalidInput()
+{
+    printf '%s\n' "$1"
+    pauseAfterMessage
+}
+
+showReturnHint()
+{
+    if [[ -t 0 ]]; then
+        printf '\nType |r and press Enter to return to the %s menu.\n' "$1" >&2
+    fi
+}
+
+readMenuInput()
+{
+    local -n menu_input="$2"
+
+    if ! read -rp "$1: " menu_input || [[ "$menu_input" == "|r" ]]; then
+        printf 'Returning to the %s menu.\n\n' "$3"
+        return 1
+    fi
+}
+
 isValidDatabaseName()
 {
     [[ "$1" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]]
@@ -13,23 +56,25 @@ createDatabase()
 {
     local name=""
 
+    showReturnHint main
     while [[ -z "$name" || -d "$DB_PATH/$name" ]]; do
-        read -rp "Enter database name: " name
+        readMenuInput "Enter database name" name main || return 1
 
         if [[ -z "$name" ]]; then
-            echo "Error: Database name cannot be empty."
+            showInvalidInput "Error: Database name cannot be empty."
 
         elif ! isValidDatabaseName "$name"; then
-            echo "Invalid database name! Use letters, numbers, and underscores, starting with a letter or underscore."
+            showInvalidInput "Invalid database name! Use letters, numbers, and underscores, starting with a letter or underscore."
             name=""
 
         elif [[ -d "$DB_PATH/$name" ]]; then
-            echo "Database '$name' already exists! Try another name."
+            showInvalidInput "Database '$name' already exists! Try another name."
             name=""
 
         else
             if mkdir -p -- "$DB_PATH/$name"; then
                 echo "Database '$name' created successfully."
+                pauseAfterMessage
             else
                 echo "Error: Could not create database '$name'."
                 echo "Filesystem failure"
@@ -44,9 +89,10 @@ listDatabases()
 {
     local found=false
 
+    printf '\n'
     for db in "$DB_PATH"/*/; do
         if [[ -d "$db" ]]; then
-            echo "$(basename "$db")"
+            printf '%s\n' "$(basename "$db")"
             found=true
         fi
     done
@@ -60,43 +106,48 @@ connectDatabase()
 {
 local name
 
-    read -rp "Enter database name: " name
+    showReturnHint main
+    readMenuInput "Enter database name" name main || return 1
 
     if ! isValidDatabaseName "$name"; then
-        echo "Invalid database name! Use letters, numbers, and underscores, starting with a letter or underscore."
+        showInvalidInput "Invalid database name! Use letters, numbers, and underscores, starting with a letter or underscore."
         return 1
     fi
 
     if [[ -d "$DB_PATH/$name" ]]; then
         CURRENT_DB="$DB_PATH/$name"
         echo "Connected to '$name' successfully."
+        pauseAfterMessage
         tableMenu "$CURRENT_DB"
 
         if [[ -t 1 && -n "${TERM:-}" && "${TERM:-}" != "dumb" ]]; then
             clear
         fi
     else
-        echo "Database does not exist!"
+        showInvalidInput "Database does not exist!"
     fi
 }
 
 dropDatabase()
 {
     local name
+    local confirm
 
-    read -rp "Enter database name to delete: " name
+    showReturnHint main
+    readMenuInput "Enter database name to delete" name main || return 1
 
     if ! isValidDatabaseName "$name"; then
-        echo "Invalid database name! Use letters, numbers, and underscores, starting with a letter or underscore."
+        showInvalidInput "Invalid database name! Use letters, numbers, and underscores, starting with a letter or underscore."
         return 1
     fi
 
     if [[ -d "$DB_PATH/$name" ]]; then
-        read -rp "Are you sure you want to delete '$name'? (y/n): " confirm
+        readMenuInput "Are you sure you want to delete '$name'? (y/n)" confirm main || return 1
 
         if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
             if rm -r -- "$DB_PATH/$name"; then
                 echo "Database deleted successfully."
+                pauseAfterMessage
             else
                 echo "Error: Could not delete database '$name'."
                 echo "Filesystem failure"
@@ -106,7 +157,7 @@ dropDatabase()
             echo "Deletion cancelled."
         fi
     else
-        echo "Database does not exist!"
+        showInvalidInput "Database does not exist!"
     fi
 }
 

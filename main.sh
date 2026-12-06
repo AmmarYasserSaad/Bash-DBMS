@@ -22,6 +22,7 @@ mainMenu()
 
                 2)
                     listDatabases
+                    pauseMenuOutput
                     break
                     ;;
 
@@ -49,12 +50,12 @@ mainMenu()
                     ;;
 
                 *)
-                    echo "Invalid choice!"
+                    showInvalidInput "Invalid choice!"
                     break
                     ;;
 
             esac
-        done
+        done || return 0
     done
 }
 

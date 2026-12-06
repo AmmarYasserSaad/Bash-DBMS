@@ -25,15 +25,19 @@ Each database is a directory. A table's `metadata` file holds its schema, and it
 
 Create asks again after an invalid name. Connect and Drop report the error and return to the main menu. All three validate the name before using it to look up or change a directory. List can still show visible directories with legacy names that fail the current rule.
 
+Create, Connect, and Drop show the `|r` shortcut above their first prompt. Type `|r` and press Enter at any prompt in those operations to return to the main menu, including at the Drop confirmation.
+
+Invalid or duplicate names and names that refer to a missing database are reported on the next line. In an interactive terminal, the program waits one second, then leaves a blank line before the next prompt or menu.
+
 ## `createDatabase`
 
-Main menu choice `1` asks for a name using `read -rp`. `-r` keeps backslashes literal and `-p` supplies the prompt. The loop rejects empty or invalid names and reports when a directory with the same name already exists. For a new valid name, `mkdir -p -- "$DB_PATH/$name"` attempts to create the directory. Quoting keeps the path together, and `--` marks the end of command options.
+Main menu choice `1` uses `readMenuInput` to ask for a name. It uses `read -rp` to keep backslashes literal and display the prompt. The loop rejects empty or invalid names and reports when a directory with the same name already exists. For a new valid name, `mkdir -p -- "$DB_PATH/$name"` attempts to create the directory. Quoting keeps the path together, and `--` marks the end of command options.
 
 The function uses the exit status of `mkdir` to decide what to print. Exit status `0` prints `Database 'school' created successfully.` for the name `school`. A failure prints `Error: Could not create database 'school'.` followed by `Filesystem failure` and returns `1`.
 
 ## `listDatabases`
 
-Main menu choice `2` loops over `"$DB_PATH"/*/`. It checks `[[ -d "$db" ]]` and uses `basename` to print each directory's name. The `found` flag tracks whether it printed a name. An empty checkout displays `No databases found.` Hidden entries are excluded by the normal shell glob.
+Main menu choice `2` leaves a blank line, then loops over `"$DB_PATH"/*/`. It checks `[[ -d "$db" ]]` and uses `basename` to print one database name per line. The `found` flag tracks whether it printed a name. An empty checkout displays `No databases found.` Hidden entries are excluded by the normal shell glob. In an interactive terminal, press Enter to return to the main menu after a blank line.
 
 ## `connectDatabase`
 
@@ -43,7 +47,7 @@ When you choose `8` in the table menu, `tableMenu` prints `Disconnected.` and wa
 
 ## `dropDatabase`
 
-Main menu choice `4` checks that the database directory exists before asking for confirmation. Entering `y` or `Y` runs `rm -r --` on the database directory. `-r` removes its tables and files together with the directory. Any other response prints `Deletion cancelled.`
+Main menu choice `4` checks that the database directory exists before asking for confirmation. Entering `y` or `Y` runs `rm -r --` on the database directory. `-r` removes its tables and files together with the directory. Enter `|r` to return to the main menu or `n` to print `Deletion cancelled.`
 
 If `rm` returns `0`, the function prints `Database deleted successfully.` If it fails, the function prints `Error: Could not delete database 'school'.` for the name `school`, then prints `Filesystem failure` and returns `1`.
 

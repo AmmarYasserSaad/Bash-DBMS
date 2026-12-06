@@ -1,15 +1,5 @@
 #!/bin/bash
 
-pauseTableOutput()
-{
-    local input
-
-    if [[ -t 0 && -t 1 ]]; then
-        printf '\nPress Enter to return...'
-        IFS= read -r input || return 0
-    fi
-}
-
 tableMenu()
 {
 local current_db="$1"
@@ -30,7 +20,7 @@ PS3="Enter your choice: "
 
                 2)
                     listTables "$current_db"
-                    pauseTableOutput
+                    pauseMenuOutput
                     break
                     ;;
 		3)
@@ -44,8 +34,9 @@ PS3="Enter your choice: "
                     ;;
 
                 5)
-                    selectRecord "$current_db"
-                    pauseTableOutput
+                    if selectRecord "$current_db"; then
+                        pauseMenuOutput
+                    fi
                     break
                     ;;
 		6)
@@ -65,13 +56,16 @@ PS3="Enter your choice: "
                     return
                     ;;
 		*)
-                    echo "Invalid choice!"
+                    showInvalidInput "Invalid choice!"
                     break
                     ;;
 
 
             esac
-        done
+        done || {
+            clearTableKeys
+            return 0
+        }
     done
 }
 
@@ -99,13 +93,13 @@ createTable()
 
     # 2. Get table name
     while true; do
-        read -rp "Enter table name: " table_name
+        read -rp "Enter table name: " table_name || return 1
 
         if [[ ! "$table_name" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]]; then
-            echo "Invalid table name! Use letters, numbers, and underscores."
+            showInvalidInput "Invalid table name! Use letters, numbers, and underscores."
 
         elif [[ -e "$current_db/$table_name" ]]; then
-            echo "Table already exists! Try another name."
+            showInvalidInput "Table already exists! Try another name."
 
         else
             break
@@ -114,12 +108,12 @@ createTable()
 
     # 3. Get number of columns
     while true; do
-        read -rp "Enter number of columns: " num_columns
+        read -rp "Enter number of columns: " num_columns || return 1
 
         if [[ "$num_columns" =~ ^[1-9][0-9]*$ ]]; then
             break
         else
-            echo "Please enter a valid positive number."
+            showInvalidInput "Please enter a valid positive number."
         fi
     done
 
@@ -128,10 +122,10 @@ createTable()
 
         # Get column name
         while true; do
-            read -rp "Enter column $i name: " col_name
+            read -rp "Enter column $i name: " col_name || return 1
 
             if [[ ! "$col_name" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]]; then
-                echo "Invalid column name!"
+                showInvalidInput "Invalid column name!"
                 continue
             fi
 
@@ -146,7 +140,7 @@ createTable()
             done
 
             if [[ "$duplicate" == true ]]; then
-                echo "Column already exists! Try another name."
+                showInvalidInput "Column already exists! Try another name."
             else
                 break
             fi
@@ -155,13 +149,13 @@ createTable()
         columns+=("$col_name")
 
         # Get datatype
+        echo
         while true; do
-            echo
             echo "Choose datatype for '$col_name':"
             echo "1. int"
             echo "2. string"
 
-            read -rp "Your choice: " datatype
+            read -rp "Your choice: " datatype || return 1
 
             case "$datatype" in
                 1)
@@ -173,7 +167,7 @@ createTable()
                     break
                     ;;
                 *)
-                    echo "Invalid datatype choice!"
+                    showInvalidInput "Invalid datatype choice!"
                     ;;
             esac
         done
@@ -188,13 +182,13 @@ createTable()
     done
 
     while true; do
-        read -rp "Choose primary key column number: " pk_choice
+        read -rp "Choose primary key column number: " pk_choice || return 1
 
         if [[ "$pk_choice" =~ ^[1-9][0-9]*$ ]] &&
            (( pk_choice >= 1 && pk_choice <= num_columns )); then
             break
         else
-            echo "Invalid choice! Choose a number between 1 and $num_columns."
+            showInvalidInput "Invalid choice! Choose a number between 1 and $num_columns."
         fi
     done
 
@@ -238,6 +232,7 @@ createTable()
     echo
     echo "Table '$table_name' created successfully!"
     echo "Primary key: ${columns[pk_choice-1]}"
+    pauseAfterMessage
 }
 
 isTableDirectory()
@@ -287,19 +282,19 @@ dropTable()
         return 1
     fi
 
-    read -rp "Enter table name to delete: " table_name
+    read -rp "Enter table name to delete: " table_name || return 1
 
     if [[ ! "$table_name" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]]; then
-        echo "Invalid table name!"
+        showInvalidInput "Invalid table name!"
         return 1
     fi
 
     if ! isTableDirectory "$current_db/$table_name"; then
-        echo "Table does not exist or is incomplete!"
+        showInvalidInput "Table does not exist or is incomplete!"
         return 1
     fi
 
-    read -rp "Are you sure you want to delete '$table_name'? (y/n): " confirm
+    read -rp "Are you sure you want to delete '$table_name'? (y/n): " confirm || return 1
 
     if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
 
@@ -308,6 +303,7 @@ dropTable()
                 clearTableKeys
             fi
             echo "Table '$table_name' deleted successfully."
+            pauseAfterMessage
         else
             echo "Error: Could not delete table!"
             return 1
@@ -331,6 +327,7 @@ TABLE_KEYS_DIR=""
 getTable()
 {
     local current_db="$1"
+    local allow_return="${2:-false}"
     local table_name
 
     if [[ ! -d "$current_db" ]]; then
@@ -338,17 +335,22 @@ getTable()
         return 1
     fi
 
-    read -rp "Enter table name: " table_name
+    if [[ "$allow_return" == true ]]; then
+        showReturnHint table
+        readMenuInput "Enter table name" table_name table || return 1
+    else
+        read -rp "Enter table name: " table_name || return 1
+    fi
 
     if [[ ! "$table_name" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]]; then
-        echo "Invalid table name!"
+        showInvalidInput "Invalid table name!"
         return 1
     fi
 
     TABLE_DIR="$current_db/$table_name"
 
     if ! isTableDirectory "$TABLE_DIR"; then
-        echo "Table does not exist or is incomplete!"
+        showInvalidInput "Table does not exist or is incomplete!"
         TABLE_DIR=""
         return 1
     fi
@@ -437,20 +439,20 @@ validateValue()
     local datatype="$2"
 
     if [[ -z "$value" ]]; then
-        echo "Value cannot be empty!"
+        showInvalidInput "Value cannot be empty!"
         return 1
     fi
 
     case "$datatype" in
         int)
             if [[ ! "$value" =~ ^-?[0-9]+$ ]]; then
-                echo "Invalid integer! Please enter a valid number."
+                showInvalidInput "Invalid integer! Please enter a valid number."
                 return 1
             fi
             ;;
         string)
             if [[ "$value" == *"|"* ]]; then
-                echo "String cannot contain | character!"
+                showInvalidInput "String cannot contain | character!"
                 return 1
             fi
             ;;
@@ -535,23 +537,135 @@ loadTableKeys()
 }
 
 
-# Find the exact key used to identify a row for update or delete.
-primaryKeyExists()
+# Find the stored spelling of a unique matching key.
+findRecordKey()
 {
     local pk_value="$1"
+    local -n matched_key="$2"
+    local datatype="${TABLE_TYPES[TABLE_PK_INDEX]}"
     local line
+    local key
     local -a fields
+
+    matched_key=""
+    if [[ "$datatype" == "int" ]]; then
+        normalizeIntegerKey pk_value
+    fi
 
     while IFS= read -r line || [[ -n "$line" ]]; do
         IFS='|' read -r -a fields <<< "$line"
 
-        if (( ${#fields[@]} == ${#TABLE_COLUMNS[@]} )) &&
-           [[ "${fields[TABLE_PK_INDEX]}" == "$pk_value" ]]; then
-            return 0
+        if (( ${#fields[@]} != ${#TABLE_COLUMNS[@]} )); then
+            continue
         fi
-    done < "$TABLE_DIR/data"
 
-    return 1
+        key="${fields[TABLE_PK_INDEX]}"
+        if [[ "$datatype" == "int" &&
+              ( "$key" == 0?* || "$key" == -0* ) &&
+              "$key" =~ ^-?[0-9]+$ ]]; then
+            normalizeIntegerKey key
+        fi
+
+        if [[ "$key" == "$pk_value" ]]; then
+            if [[ -n "$matched_key" ]]; then
+                showInvalidInput "Error: Multiple records match primary key '$pk_value'."
+                return 1
+            fi
+            matched_key="${fields[TABLE_PK_INDEX]}"
+        fi
+    done < "$TABLE_DIR/data" || {
+        echo "Error: Could not read table data!"
+        echo "Filesystem failure"
+        return 1
+    }
+
+    if [[ -z "$matched_key" ]]; then
+        showInvalidInput "Record not found!"
+        return 1
+    fi
+}
+
+
+# Copy all rows, deleting the match unless an update column was supplied.
+writeTableRows()
+{
+    local stored_key="$1"
+    local col_index="${2:-}"
+    local new_value="${3:-}"
+    local matched=false
+    local line
+    local -a fields
+    local IFS='|'
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        read -r -a fields <<< "$line"
+
+        if (( ${#fields[@]} == ${#TABLE_COLUMNS[@]} )) &&
+           [[ "${fields[TABLE_PK_INDEX]}" == "$stored_key" ]]; then
+            if [[ "$matched" == true ]]; then
+                return 2
+            fi
+
+            matched=true
+            if [[ -z "$col_index" ]]; then
+                continue
+            fi
+
+            fields[col_index]="$new_value"
+            line="${fields[*]}"
+        fi
+
+        printf '%s\n' "$line" || return 1
+    done
+
+    if [[ "$matched" == false ]]; then
+        return 2
+    fi
+}
+
+
+rewriteTableData()
+{
+    local temp_file
+    local rewrite_status=0
+
+    temp_file=$(mktemp -- "$TABLE_DIR/data.XXXXXX") || {
+        echo "Error: Could not create a temporary data file!"
+        echo "Filesystem failure"
+        return 1
+    }
+
+    # Check both sides so a failed source read also prevents replacement.
+    (
+        cat -- "$TABLE_DIR/data" | writeTableRows "$@" > "$temp_file"
+        local -a statuses=("${PIPESTATUS[@]}")
+        if (( statuses[0] != 0 )); then
+            exit 1
+        fi
+        exit "${statuses[1]}"
+    ) || rewrite_status=$?
+
+    if (( rewrite_status != 0 )); then
+        rm -f -- "$temp_file"
+        if (( rewrite_status == 2 )); then
+            showInvalidInput "Error: The selected row changed before the rewrite."
+        else
+            echo "Error: Could not rewrite the table data!"
+            echo "Filesystem failure"
+        fi
+        return 1
+    fi
+
+    if ! mv -- "$temp_file" "$TABLE_DIR/data"; then
+        rm -f -- "$temp_file"
+        echo "Error: Could not replace the table data!"
+        echo "Filesystem failure"
+        return 1
+    fi
+
+    if [[ "$TABLE_KEYS_DIR" == "$TABLE_DIR" ]]; then
+        clearTableKeys
+    fi
 }
 
 insertRecord()
@@ -564,7 +678,7 @@ insertRecord()
     local -a values=()
 
     # Get table
-    if ! getTable "$current_db"; then
+    if ! getTable "$current_db" true; then
         return 1
     fi
 
@@ -585,7 +699,7 @@ insertRecord()
 
         while true; do
 
-            read -rp "Enter ${TABLE_COLUMNS[i]} (${TABLE_TYPES[i]}): " value
+            readMenuInput "Enter ${TABLE_COLUMNS[i]} (${TABLE_TYPES[i]})" value table || return 1
 
             if ! validateValue "$value" "${TABLE_TYPES[i]}"; then
                 continue
@@ -599,7 +713,7 @@ insertRecord()
                 fi
 
                 if [[ -n "${TABLE_KEYS[$value]+present}" ]]; then
-                    echo "Error: Primary key already exists!"
+                    showInvalidInput "Error: Primary key already exists!"
                     continue
                 fi
 
@@ -627,6 +741,7 @@ insertRecord()
     if printf '%s\n' "$record" >> "$TABLE_DIR/data"; then
         TABLE_KEYS["$pk_value"]=1
         echo "Record inserted successfully!"
+        pauseAfterMessage
     else
         clearTableKeys
         echo "Error inserting record!"
@@ -696,13 +811,9 @@ deleteRecord()
 {
     local current_db="$1"
     local pk_value
-    local line
-    local temp_file
-    local deleted=false
+    local stored_key
 
-    local -a fields=()
-
-    if ! getTable "$current_db"; then
+    if ! getTable "$current_db" true; then
         return 1
     fi
 
@@ -712,70 +823,30 @@ deleteRecord()
 
     # Get primary key value
     while true; do
-        read -rp "Enter ${TABLE_COLUMNS[TABLE_PK_INDEX]} to delete: " pk_value
+        readMenuInput "Enter ${TABLE_COLUMNS[TABLE_PK_INDEX]} to delete" pk_value table || return 1
 
         if validateValue "$pk_value" "${TABLE_TYPES[TABLE_PK_INDEX]}"; then
             break
         fi
     done
 
-    # Check if primary key exists
-    if ! primaryKeyExists "$pk_value"; then
-        echo "Record not found!"
-        return 1
-    fi
+    findRecordKey "$pk_value" stored_key || return 1
+    rewriteTableData "$stored_key" || return 1
 
-    # Create temporary file
-    temp_file=$(mktemp "$TABLE_DIR/data.XXXXXX") || {
-        echo "Could not create temporary file!"
-        return 1
-    }
-
-    # Copy all records except the selected one
-    while IFS= read -r line || [[ -n "$line" ]]; do
-
-        IFS='|' read -r -a fields <<< "$line"
-
-        if (( ${#fields[@]} == ${#TABLE_COLUMNS[@]} )) &&
-           [[ "${fields[TABLE_PK_INDEX]}" == "$pk_value" ]]; then
-
-            deleted=true
-            continue
-        fi
-
-        printf '%s\n' "$line" >> "$temp_file"
-
-    done < "$TABLE_DIR/data"
-
-    # Replace old data file
-    if mv -- "$temp_file" "$TABLE_DIR/data"; then
-        if [[ "$TABLE_KEYS_DIR" == "$TABLE_DIR" ]]; then
-            clearTableKeys
-        fi
-        if [[ "$deleted" == true ]]; then
-            echo "Record deleted successfully!"
-        fi
-    else
-        rm -f -- "$temp_file"
-        echo "Error deleting record!"
-        return 1
-    fi
+    echo "Record deleted successfully!"
+    pauseAfterMessage
 }
 
 updateRecord()
 {
     local current_db="$1"
     local pk_value
+    local stored_key
     local col_choice
     local new_value
-    local line
-    local temp_file
-    local updated=false
     local col_index
 
-    local -a fields=()
-
-    if ! getTable "$current_db"; then
+    if ! getTable "$current_db" true; then
         return 1
     fi
 
@@ -785,18 +856,14 @@ updateRecord()
 
     # Get primary key value
     while true; do
-        read -rp "Enter ${TABLE_COLUMNS[TABLE_PK_INDEX]} of record to update: " pk_value
+        readMenuInput "Enter ${TABLE_COLUMNS[TABLE_PK_INDEX]} of record to update" pk_value table || return 1
 
         if validateValue "$pk_value" "${TABLE_TYPES[TABLE_PK_INDEX]}"; then
             break
         fi
     done
 
-    # Check if record exists
-    if ! primaryKeyExists "$pk_value"; then
-        echo "Record not found!"
-        return 1
-    fi
+    findRecordKey "$pk_value" stored_key || return 1
 
     # Display columns except primary key
     echo
@@ -823,73 +890,29 @@ updateRecord()
 
     # Choose column
     while true; do
-        read -rp "Choose column number: " col_choice
+        readMenuInput "Choose column number" col_choice table || return 1
 
         if [[ "$col_choice" =~ ^[1-9][0-9]*$ ]] &&
            (( col_choice >= 1 && col_choice <= option )); then
             break
         fi
 
-        echo "Invalid choice!"
+        showInvalidInput "Invalid choice!"
     done
 
     col_index=${editable_columns[col_choice-1]}
 
     # Get new value and validate datatype
     while true; do
-        read -rp "Enter new value for ${TABLE_COLUMNS[col_index]}: " new_value
+        readMenuInput "Enter new value for ${TABLE_COLUMNS[col_index]}" new_value table || return 1
 
         if validateValue "$new_value" "${TABLE_TYPES[col_index]}"; then
             break
         fi
     done
 
-    # Create temporary file
-    temp_file=$(mktemp "$TABLE_DIR/data.XXXXXX") || {
-        echo "Could not create temporary file!"
-        return 1
-    }
+    rewriteTableData "$stored_key" "$col_index" "$new_value" || return 1
 
-    # Update selected record
-    while IFS= read -r line || [[ -n "$line" ]]; do
-
-        IFS='|' read -r -a fields <<< "$line"
-
-        if (( ${#fields[@]} == ${#TABLE_COLUMNS[@]} )) &&
-           [[ "${fields[TABLE_PK_INDEX]}" == "$pk_value" ]]; then
-
-            fields[col_index]="$new_value"
-            updated=true
-
-            # Rebuild updated record
-            line=""
-
-            for ((i = 0; i < ${#fields[@]}; i++)); do
-
-                if (( i > 0 )); then
-                    line+="|"
-                fi
-
-                line+="${fields[i]}"
-
-            done
-        fi
-
-        printf '%s\n' "$line" >> "$temp_file"
-
-    done < "$TABLE_DIR/data"
-
-    # Replace old data file
-    if mv -- "$temp_file" "$TABLE_DIR/data"; then
-        if [[ "$TABLE_KEYS_DIR" == "$TABLE_DIR" ]]; then
-            clearTableKeys
-        fi
-        if [[ "$updated" == true ]]; then
-            echo "Record updated successfully!"
-        fi
-    else
-        rm -f -- "$temp_file"
-        echo "Error updating record!"
-        return 1
-    fi
+    echo "Record updated successfully!"
+    pauseAfterMessage
 }
