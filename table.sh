@@ -45,6 +45,7 @@ PS3="Enter your choice: "
                     break
                     ;;
 		8)
+                    clearTableKeys
                     echo "Goodbye"
                     return
                     ;;
@@ -288,6 +289,9 @@ dropTable()
     if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
 
         if rm -r -- "$current_db/$table_name"; then
+            if [[ "$TABLE_KEYS_DIR" == "$current_db/$table_name" ]]; then
+                clearTableKeys
+            fi
             echo "Table '$table_name' deleted successfully."
         else
             echo "Error: Could not delete table!"
@@ -304,6 +308,8 @@ TABLE_DIR=""
 TABLE_COLUMNS=()
 TABLE_TYPES=()
 TABLE_PK_INDEX=-1
+declare -A TABLE_KEYS=()
+TABLE_KEYS_DIR=""
 
 
 # Get table directory
@@ -464,36 +470,70 @@ normalizeIntegerKey()
 }
 
 
-# Check whether primary key already exists
-primaryKeyExists()
+clearTableKeys()
 {
-    local pk_value="$1"
-    local datatype="${2:-string}"
-    local stored_key
+    TABLE_KEYS=()
+    TABLE_KEYS_DIR=""
+}
+
+
+loadTableKeys()
+{
     local line
-    local -a fields
+    local key
+    local datatype="${TABLE_TYPES[TABLE_PK_INDEX]}"
+    local -a fields=()
+
+    if [[ "$TABLE_KEYS_DIR" == "$TABLE_DIR" ]]; then
+        return 0
+    fi
+
+    clearTableKeys
 
     while IFS= read -r line || [[ -n "$line" ]]; do
-
         IFS='|' read -r -a fields <<< "$line"
 
         if (( ${#fields[@]} != ${#TABLE_COLUMNS[@]} )); then
             continue
         fi
 
-        stored_key="${fields[TABLE_PK_INDEX]}"
+        key="${fields[TABLE_PK_INDEX]}"
+        validateValue "$key" "$datatype" || return 1
 
-        # Older rows may have integer keys that were saved with leading zeros.
-        if [[ "$datatype" == "int" &&
-              ( "$stored_key" == 0?* || "$stored_key" == -0* ) &&
-              "$stored_key" =~ ^-?[0-9]+$ ]]; then
-            normalizeIntegerKey stored_key
+        if [[ "$datatype" == "int" ]]; then
+            normalizeIntegerKey key
         fi
 
-        if [[ "$stored_key" == "$pk_value" ]]; then
+        if [[ -n "${TABLE_KEYS[$key]+present}" ]]; then
+            echo "Error: Duplicate primary key in existing data: $key"
+            return 1
+        fi
+
+        TABLE_KEYS["$key"]=1
+    done < "$TABLE_DIR/data" || {
+        echo "Error: Could not read table data!"
+        echo "Filesystem failure"
+        return 1
+    }
+
+    TABLE_KEYS_DIR="$TABLE_DIR"
+}
+
+
+# Find the exact key used to identify a row for update or delete.
+primaryKeyExists()
+{
+    local pk_value="$1"
+    local line
+    local -a fields
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        IFS='|' read -r -a fields <<< "$line"
+
+        if (( ${#fields[@]} == ${#TABLE_COLUMNS[@]} )) &&
+           [[ "${fields[TABLE_PK_INDEX]}" == "$pk_value" ]]; then
             return 0
         fi
-
     done < "$TABLE_DIR/data"
 
     return 1
@@ -518,6 +558,10 @@ insertRecord()
         return 1
     fi
 
+    if ! loadTableKeys; then
+        return 1
+    fi
+
     echo
     echo "Insert new record into table"
 
@@ -539,7 +583,7 @@ insertRecord()
                     normalizeIntegerKey value
                 fi
 
-                if primaryKeyExists "$value" "${TABLE_TYPES[i]}"; then
+                if [[ -n "${TABLE_KEYS[$value]+present}" ]]; then
                     echo "Error: Primary key already exists!"
                     continue
                 fi
@@ -566,8 +610,10 @@ insertRecord()
 
     # Save record
     if printf '%s\n' "$record" >> "$TABLE_DIR/data"; then
+        TABLE_KEYS["$pk_value"]=1
         echo "Record inserted successfully!"
     else
+        clearTableKeys
         echo "Error inserting record!"
         return 1
     fi
@@ -694,6 +740,9 @@ deleteRecord()
 
     # Replace old data file
     if mv -- "$temp_file" "$TABLE_DIR/data"; then
+        if [[ "$TABLE_KEYS_DIR" == "$TABLE_DIR" ]]; then
+            clearTableKeys
+        fi
         if [[ "$deleted" == true ]]; then
             echo "Record deleted successfully!"
         fi
@@ -823,6 +872,9 @@ updateRecord()
 
     # Replace old data file
     if mv -- "$temp_file" "$TABLE_DIR/data"; then
+        if [[ "$TABLE_KEYS_DIR" == "$TABLE_DIR" ]]; then
+            clearTableKeys
+        fi
         if [[ "$updated" == true ]]; then
             echo "Record updated successfully!"
         fi

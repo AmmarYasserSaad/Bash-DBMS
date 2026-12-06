@@ -49,17 +49,25 @@ After adding two rows, `databases/school/students/data` can contain:
 | `TABLE_PK_INDEX` | Stores the zero-based position of the primary-key column. It is `0` when the first column is the key. |
 | `validateValue` | Rejects empty values. For `int`, accepts digits with an optional leading minus sign. For `string`, rejects `|` because it is the row separator. |
 | `normalizeIntegerKey` | Removes leading zeros from an integer key, so `08` becomes `8` and `-0` becomes `0`. |
-| `primaryKeyExists` | Scans rows with the expected number of fields. On integer-key inserts, it also recognizes equivalent keys in older rows, such as `08` and `8`. Returns `0` for a match and `1` when it finds none. |
+| `loadTableKeys` | Loads the selected table's keys for Insert. It normalizes integer keys from older rows and reports a conflict if two stored keys are equivalent. |
+| `TABLE_KEYS` and `TABLE_KEYS_DIR` | Hold the keys for one table in memory and record which table was loaded. The path also marks an empty table as loaded. |
+| `primaryKeyExists` | Scans for an exact match to the stored key when updating or deleting a record. |
 
 ## What each operation does
 
 - **Create.** `createTable` writes the schema and leaves `data` empty. If file creation or a metadata write fails, it attempts to remove the new directory.
 - **List.** `listTables` shows each directory that passes `isTableDirectory`. It prints `No tables found!` when none pass.
 - **Drop.** `dropTable` checks the name and required files before asking for confirmation. It runs `rm -r --` after `y` or `Y` and checks the command's result before printing success.
-- **Insert.** `insertRecord` loads the schema and prompts for a value for each column. It retries an invalid value and checks the primary key for a duplicate before joining the fields and appending the row to `data`. If the key is an integer, it removes leading zeros before checking and saving it. String keys are compared exactly as entered.
+- **Insert.** `insertRecord` loads the schema and prompts for a value for each column. It retries an invalid value and checks the primary key in `TABLE_KEYS` before appending the row to `data`. It removes leading zeros from integer keys before checking and saving them. String keys are compared exactly as entered. The new key is added to the array after the append succeeds.
 - **Select.** `selectRecord` loads the schema and prints the field values in a bordered table. It warns and skips rows with an unexpected number of fields. An empty file produces `Table is empty!`
 - **Delete.** `deleteRecord` validates the entered key and checks for a match. It writes the other rows to a temporary file in the table directory, then uses `mv` to replace `data`.
 - **Update.** `updateRecord` validates the key and checks for a match. It numbers the non-key columns and uses `editable_columns` to map the chosen option to a field index. It validates the new value, copies the rows with the selected field changed into a temporary file, then uses `mv` to replace `data`.
+
+## How the primary-key cache works
+
+The first insert into `students` reads the file once and loads its keys into memory. Later inserts into `students` look up keys directly in the array. Inserting into another table replaces the cached keys. A successful update, record deletion, or table drop clears the cache if it affected the cached table. A failed append or leaving the table menu also clears it.
+
+For example, an older row with ID `08` adds key `8` to the array, so a new insert with either spelling is rejected. The cache is local to the running Bash process. This design assumes one CLI session writes to a table at a time.
 
 ## Example from creation to deletion
 
