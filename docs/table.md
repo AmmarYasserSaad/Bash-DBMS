@@ -82,7 +82,7 @@ Start in the table menu for the `school` database. Create a new `students` table
 | Column 3 name and datatype | `score`, then `1` for `int` |
 | Primary key column number | `1` for `id` |
 
-Then use these menu choices:
+Use the following menu choices. In an interactive terminal, choices `2` and `5` keep the results on screen and prompt you to press Enter before the table menu redraws.
 
 | Choice | Inputs after the choice | Expected result |
 | --- | --- | --- |

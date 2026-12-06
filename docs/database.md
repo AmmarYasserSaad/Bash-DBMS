@@ -39,6 +39,8 @@ Main menu choice `2` loops over `"$DB_PATH"/*/`. It checks `[[ -d "$db" ]]` and 
 
 Main menu choice `3` asks for a name and uses `[[ -d "$DB_PATH/$name" ]]` to check that the path is a directory. A successful connection assigns the path to `CURRENT_DB` and calls `tableMenu "$CURRENT_DB"`. The table menu passes that path to each table operation. Entering a missing name prints `Database does not exist!`
 
+When you choose `8` in the table menu, `tableMenu` prints `Disconnected.` and waits three seconds in an interactive terminal. It then returns to `connectDatabase`, which clears the screen on supported terminals before the main menu redraws.
+
 ## `dropDatabase`
 
 Main menu choice `4` checks that the database directory exists before asking for confirmation. Entering `y` or `Y` runs `rm -r --` on the database directory. `-r` removes its tables and files together with the directory. Any other response prints `Deletion cancelled.`

@@ -1,5 +1,15 @@
 #!/bin/bash
 
+pauseTableOutput()
+{
+    local input
+
+    if [[ -t 0 && -t 1 ]]; then
+        printf '\nPress Enter to return...'
+        IFS= read -r input || return 0
+    fi
+}
+
 tableMenu()
 {
 local current_db="$1"
@@ -20,6 +30,7 @@ PS3="Enter your choice: "
 
                 2)
                     listTables "$current_db"
+                    pauseTableOutput
                     break
                     ;;
 		3)
@@ -34,6 +45,7 @@ PS3="Enter your choice: "
 
                 5)
                     selectRecord "$current_db"
+                    pauseTableOutput
                     break
                     ;;
 		6)
@@ -46,7 +58,10 @@ PS3="Enter your choice: "
                     ;;
 		8)
                     clearTableKeys
-                    echo "Goodbye"
+                    echo "Disconnected."
+                    if [[ -t 0 && -t 1 ]]; then
+                        sleep 3
+                    fi
                     return
                     ;;
 		*)

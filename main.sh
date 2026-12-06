@@ -36,8 +36,16 @@ mainMenu()
                     ;;
 
                 5)
-                    echo "Goodbye!"
-                    return
+                    echo "GoodBye...."
+                    if [[ -t 0 && -t 1 ]]; then
+                        echo "👋 😊"
+                        sleep 3
+
+                        if [[ -n "${TERM:-}" && "${TERM:-}" != "dumb" ]]; then
+                            clear
+                        fi
+                    fi
+                    return 0
                     ;;
 
                 *)

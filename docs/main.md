@@ -26,9 +26,11 @@ The two `source` lines load `database.sh` and `table.sh` from the directory cont
 | 2 | List Databases | Calls `listDatabases` to show the database directories. |
 | 3 | Connect To Databases | Calls `connectDatabase` and opens the table menu when the named database exists. |
 | 4 | Drop Database | Calls `dropDatabase` and asks for confirmation before deletion. |
-| 5 | Exit | Prints `Goodbye!` and returns from `mainMenu`, ending the program. |
+| 5 | Exit | Prints `GoodBye....` and ends the program. |
 
 After choices 1–4, `break` exits the inner `select` and the outer loop displays the main menu again. When you connect to a database, the call to `tableMenu` pauses that flow until you choose `8` to leave the table menu. Entering a number outside the menu options prints `Invalid choice!` and redisplays the menu.
+
+On an interactive exit, option `5` shows a wave and a smile for three seconds, then clears the screen if the terminal supports it. With scripted input or redirected output, the message prints and the program exits immediately.
 
 ## Example session
 

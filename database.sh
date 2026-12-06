@@ -71,6 +71,10 @@ local name
         CURRENT_DB="$DB_PATH/$name"
         echo "Connected to '$name' successfully."
         tableMenu "$CURRENT_DB"
+
+        if [[ -t 1 && -n "${TERM:-}" && "${TERM:-}" != "dumb" ]]; then
+            clear
+        fi
     else
         echo "Database does not exist!"
     fi
