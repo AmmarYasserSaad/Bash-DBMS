@@ -916,3 +916,252 @@ updateRecord()
     echo "Record updated successfully!"
     pauseAfterMessage
 }
+
+
+# ---------------------------------------------------------------------------
+# Argument-aware SELECT and DELETE operations.
+# Usage:
+#   selectRecord DB [TABLE [COLUMN VALUE]]
+#   deleteRecord DB [TABLE [all | COLUMN VALUE]]
+# When arguments are omitted, the menu asks the user interactively.
+# ---------------------------------------------------------------------------
+
+printSelectedRows()
+{
+    local condition_index="${1:--1}"
+    local condition_value="${2-}"
+    local line value
+    local cell_width=30
+    local border="+"
+    local segment
+    local i
+    local matched=false
+    local -a fields=()
+
+    printf -v segment '%*s' "$((cell_width + 2))" ''
+    segment="${segment// /-}"
+    for ((i = 0; i < ${#TABLE_COLUMNS[@]}; i++)); do
+        border+="$segment+"
+    done
+
+    printf '\n%s\n' "$border"
+    for value in "${TABLE_COLUMNS[@]}"; do
+        printf '| %-*s ' "$cell_width" "$value"
+    done
+    printf '|\n%s\n' "$border"
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        IFS='|' read -r -a fields <<< "$line"
+        if (( ${#fields[@]} != ${#TABLE_COLUMNS[@]} )); then
+            echo "Warning: Invalid record found, skipping it." >&2
+            continue
+        fi
+
+        if (( condition_index >= 0 )) &&
+           [[ "${fields[condition_index]}" != "$condition_value" ]]; then
+            continue
+        fi
+
+        matched=true
+        for value in "${fields[@]}"; do
+            printf '| %-*s ' "$cell_width" "$value"
+        done
+        printf '|\n'
+    done < "$TABLE_DIR/data"
+
+    printf '%s\n' "$border"
+    if [[ "$matched" == false ]]; then
+        echo "No matching records found."
+    fi
+}
+
+selectRecord()
+{
+    local current_db="$1"
+    local table_name="${2-}"
+    local condition_column="${3-}"
+    local condition_value="${4-}"
+    local choice
+    local condition_index=-1
+    local i
+
+    if [[ -z "$current_db" || ! -d "$current_db" ]]; then
+        echo "Error: Database does not exist!"
+        return 1
+    fi
+
+    if [[ -z "$table_name" ]]; then
+        getTable "$current_db" || return 1
+    else
+        TABLE_DIR="$current_db/$table_name"
+        if ! isTableDirectory "$TABLE_DIR"; then
+            echo "Error: Table '$table_name' does not exist!"
+            TABLE_DIR=""
+            return 1
+        fi
+    fi
+
+    loadTableMetadata || return 1
+
+    if [[ ! -s "$TABLE_DIR/data" ]]; then
+        echo "Table is empty!"
+        return 0
+    fi
+
+    if [[ -n "$condition_column" ]]; then
+        for ((i = 0; i < ${#TABLE_COLUMNS[@]}; i++)); do
+            [[ "${TABLE_COLUMNS[i]}" == "$condition_column" ]] && condition_index=$i
+        done
+        if (( condition_index < 0 )); then
+            echo "Error: Unknown column '$condition_column'."
+            return 1
+        fi
+        validateValue "$condition_value" "${TABLE_TYPES[condition_index]}" || return 1
+    elif [[ -z "$table_name" ]]; then
+        echo "1. Select all records"
+        echo "2. Select by condition"
+        read -rp "Choose: " choice || return 1
+        case "$choice" in
+            1) ;;
+            2)
+                read -rp "Column name: " condition_column || return 1
+                read -rp "Value: " condition_value || return 1
+                for ((i = 0; i < ${#TABLE_COLUMNS[@]}; i++)); do
+                    [[ "${TABLE_COLUMNS[i]}" == "$condition_column" ]] && condition_index=$i
+                done
+                if (( condition_index < 0 )); then
+                    echo "Error: Unknown column '$condition_column'."
+                    return 1
+                fi
+                validateValue "$condition_value" "${TABLE_TYPES[condition_index]}" || return 1
+                ;;
+            *) echo "Invalid choice."; return 1 ;;
+        esac
+    fi
+
+    printSelectedRows "$condition_index" "$condition_value"
+}
+
+# Delete matching rows by rewriting the data file through a temporary file.
+deleteMatchingRows()
+{
+    local condition_index="${1:--1}"
+    local condition_value="${2-}"
+    local line
+    local deleted=0
+    local temp_file
+    local -a fields=()
+
+    temp_file=$(mktemp -- "$TABLE_DIR/data.XXXXXX") || {
+        echo "Error: Could not create temporary file."
+        return 1
+    }
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        IFS='|' read -r -a fields <<< "$line"
+        if (( ${#fields[@]} != ${#TABLE_COLUMNS[@]} )); then
+            printf '%s\n' "$line" >> "$temp_file" || {
+                rm -f -- "$temp_file"; return 1;
+            }
+            continue
+        fi
+
+        if (( condition_index < 0 )) ||
+           [[ "${fields[condition_index]}" == "$condition_value" ]]; then
+            ((deleted++))
+            continue
+        fi
+
+        printf '%s\n' "$line" >> "$temp_file" || {
+            rm -f -- "$temp_file"; return 1;
+        }
+    done < "$TABLE_DIR/data"
+
+    if ! mv -- "$temp_file" "$TABLE_DIR/data"; then
+        rm -f -- "$temp_file"
+        echo "Error: Could not replace table data."
+        return 1
+    fi
+
+    clearTableKeys
+    printf '%s record(s) deleted.\n' "$deleted"
+}
+
+deleteRecord()
+{
+    local current_db="$1"
+    local table_name="${2-}"
+    local mode="${3-}"
+    local condition_column="${4-}"
+    local condition_value="${5-}"
+    local choice
+    local condition_index=-1
+    local i
+
+    if [[ -z "$current_db" || ! -d "$current_db" ]]; then
+        echo "Error: Database does not exist!"
+        return 1
+    fi
+
+    if [[ -z "$table_name" ]]; then
+        getTable "$current_db" true || return 1
+    else
+        TABLE_DIR="$current_db/$table_name"
+        if ! isTableDirectory "$TABLE_DIR"; then
+            echo "Error: Table '$table_name' does not exist!"
+            TABLE_DIR=""
+            return 1
+        fi
+    fi
+    loadTableMetadata || return 1
+
+    if [[ -z "$mode" && -z "$table_name" ]]; then
+        echo "1. Delete all records"
+        echo "2. Delete by condition"
+        read -rp "Choose: " choice || return 1
+        case "$choice" in
+            1) mode="all" ;;
+            2)
+                mode="where"
+                read -rp "Column name: " condition_column || return 1
+                read -rp "Value: " condition_value || return 1
+                ;;
+            *) echo "Invalid choice."; return 1 ;;
+        esac
+    elif [[ "$mode" == "all" ]]; then
+        :
+    elif [[ "$mode" == "where" ]]; then
+        :
+    elif [[ -n "$mode" ]]; then
+        # SQL-style shorthand: deleteRecord DB TABLE COLUMN VALUE
+        condition_value="$condition_column"
+        condition_column="$mode"
+        mode="where"
+    fi
+
+    if [[ "$mode" == "where" ]]; then
+        for ((i = 0; i < ${#TABLE_COLUMNS[@]}; i++)); do
+            [[ "${TABLE_COLUMNS[i]}" == "$condition_column" ]] && condition_index=$i
+        done
+        if (( condition_index < 0 )); then
+            echo "Error: Unknown column '$condition_column'."
+            return 1
+        fi
+        validateValue "$condition_value" "${TABLE_TYPES[condition_index]}" || return 1
+    elif [[ "$mode" != "all" ]]; then
+        # Interactive mode may have obtained the table through getTable above.
+        echo "Error: Invalid delete operation."
+        return 1
+    fi
+
+    if [[ "$mode" == "all" ]]; then
+        read -rp "Delete ALL records from '$table_name'? (y/n): " choice || return 1
+        if [[ "$choice" != "y" && "$choice" != "Y" ]]; then
+            echo "Deletion cancelled."
+            return 0
+        fi
+        deleteMatchingRows -1 ""
+    else
+        deleteMatchingRows "$condition_index" "$condition_value"
+    fi
+}
