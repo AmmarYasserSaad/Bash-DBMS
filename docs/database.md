@@ -31,7 +31,7 @@ Invalid or duplicate names and names that refer to a missing database are report
 
 ## `createDatabase`
 
-Main menu choice `1` uses `readMenuInput` to ask for a name. It uses `read -rp` to keep backslashes literal and display the prompt. The loop rejects empty or invalid names and reports when a directory with the same name already exists. For a new valid name, `mkdir -p -- "$DB_PATH/$name"` attempts to create the directory. Quoting keeps the path together, and `--` marks the end of command options.
+Main menu choice `1` uses `readMenuInput` to ask for a name. It uses `read -rp` to keep backslashes literal and display the prompt. SQL `CREATE DATABASE` passes the name directly to `createDatabase`. Both use the same checks for empty, invalid, and duplicate names. For a new valid name, `mkdir -- "$DB_PATH/$name"` attempts to create the directory. Quoting keeps the path together, and `--` marks the end of command options.
 
 The function uses the exit status of `mkdir` to decide what to print. Exit status `0` prints `Database 'school' created successfully.` for the name `school`. A failure prints `Error: Could not create database 'school'.` followed by `Filesystem failure` and returns `1`.
 
@@ -41,13 +41,15 @@ Main menu choice `2` leaves a blank line, then loops over `"$DB_PATH"/*/`. It ch
 
 ## `connectDatabase`
 
-Main menu choice `3` asks for a name and uses `[[ -d "$DB_PATH/$name" ]]` to check that the path is a directory. A successful connection assigns the path to `CURRENT_DB` and calls `tableMenu "$CURRENT_DB"`. The table menu passes that path to each table operation. Entering a missing name prints `Database does not exist!`
+Main menu choice `3` asks for a name. `requireExistingDatabase` validates the name and checks that its path is a directory. A successful connection assigns the path to `CURRENT_DB` and calls `tableMenu "$CURRENT_DB"`. SQL `USE` uses the same check and sets `SQL_CURRENT_DB`. Entering a missing name prints `Database does not exist!`
 
 When you choose `8` in the table menu, `tableMenu` prints `Disconnected.` and waits three seconds in an interactive terminal. It then returns to `connectDatabase`, which clears the screen on supported terminals before the main menu redraws.
 
 ## `dropDatabase`
 
 Main menu choice `4` checks that the database directory exists before asking for confirmation. Entering `y` or `Y` runs `rm -r --` on the database directory. `-r` removes its tables and files together with the directory. Enter `|r` to return to the main menu or `n` to print `Deletion cancelled.`
+
+SQL `DROP DATABASE` passes the name directly to `dropDatabase` and runs the same filesystem operation without an interactive confirmation.
 
 If `rm` returns `0`, the function prints `Database deleted successfully.` If it fails, the function prints `Error: Could not delete database 'school'.` for the name `school`, then prints `Filesystem failure` and returns `1`.
 

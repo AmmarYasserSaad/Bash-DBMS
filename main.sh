@@ -25,18 +25,37 @@ mainMenu()
 
 modeMenu()
 {
+    local mode
+
     while true; do
-        echo
         echo "Choose your mode:"
         echo "1. Menu Mode"
         echo "2. SQL Mode"
         echo "3. Exit"
         read -rp "Your choice: " mode || break
         case "$mode" in
-            1) mainMenu ;;
-            2) sqlMode ;;
-            3) echo "Goodbye!"; return 0 ;;
-            *) echo "Invalid choice." ;;
+            1)
+                printf '\n'
+                mainMenu
+                printf '\n'
+                ;;
+            2)
+                printf '\n'
+                sqlMode
+                printf '\n'
+                ;;
+            3)
+                echo "GoodBye...."
+                if [[ -t 0 && -t 1 ]]; then
+                    echo "👋 😊"
+                    sleep 3
+                    if [[ -n "${TERM:-}" && "${TERM:-}" != "dumb" ]]; then
+                        clear
+                    fi
+                fi
+                return 0
+                ;;
+            *) showInvalidInput "Invalid choice!" ;;
         esac
     done
 }

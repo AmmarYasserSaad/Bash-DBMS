@@ -5,6 +5,7 @@
 # CREATE TABLE, DROP TABLE, SHOW TABLES, INSERT, SELECT, DELETE, UPDATE.
 
 SQL_CURRENT_DB=""
+SQL_IDENTIFIER='[a-zA-Z_][a-zA-Z0-9_]*'
 
 sqlTrim()
 {
@@ -22,192 +23,195 @@ sqlUnquote()
     REPLY="$value"
 }
 
-sqlValidIdentifier()
+# Match SQL keywords without changing the case of captured identifiers and values.
+sqlMatch()
 {
-    [[ "$1" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]]
+    if shopt -q nocasematch; then
+        [[ "$1" =~ $2 ]]
+        return
+    fi
+
+    local result=0
+    shopt -s nocasematch
+    [[ "$1" =~ $2 ]] || result=$?
+    shopt -u nocasematch
+    return "$result"
+}
+
+sqlSyntaxError()
+{
+    showInvalidInput "Syntax error or unsupported SQL command."
+    return 2
 }
 
 sqlRequireDatabase()
 {
     if [[ -z "$SQL_CURRENT_DB" || ! -d "$DB_PATH/$SQL_CURRENT_DB" ]]; then
-        echo "Error: Select a database first using USE database_name;"
+        showInvalidInput "Error: Select a database first using USE database_name;"
         return 1
     fi
 }
 
-sqlCreateTable()
+sqlParseCreate()
 {
-    local table="$1"; shift
-    local definition col type marker
-    local table_dir
-    local -a definitions=("$@")
-    local -a names=()
-    local -a types=()
-    local pk_count=0
+    local arguments="$1" definition column type marker
+    local -a parts=() schema=()
 
+    if sqlMatch "$arguments" "^DATABASE[[:space:]]+($SQL_IDENTIFIER)$"; then
+        createDatabase "${BASH_REMATCH[1]}"
+        return
+    fi
+    sqlMatch "$arguments" "^TABLE[[:space:]]+($SQL_IDENTIFIER)[[:space:]]*\((.*)\)$" ||
+        { sqlSyntaxError; return; }
+    local table="${BASH_REMATCH[1]}" columns="${BASH_REMATCH[2]}"
     sqlRequireDatabase || return 1
-    sqlValidIdentifier "$table" || { echo "Invalid table name."; return 1; }
-    table_dir="$DB_PATH/$SQL_CURRENT_DB/$table"
-    [[ ! -e "$table_dir" ]] || { echo "Table already exists."; return 1; }
-    (( ${#definitions[@]} > 0 )) || { echo "No columns supplied."; return 1; }
 
-    for definition in "${definitions[@]}"; do
-        read -r col type marker <<< "$definition"
-        sqlValidIdentifier "$col" || { echo "Invalid column: $col"; return 1; }
-        [[ "$type" == "INT" || "$type" == "INTEGER" || "$type" == "STRING" || "$type" == "TEXT" ]] ||
-            { echo "Unsupported datatype for '$col'."; return 1; }
-        for existing in "${names[@]}"; do
-            [[ "$existing" != "$col" ]] || { echo "Duplicate column '$col'."; return 1; }
-        done
-        names+=("$col")
-        [[ "$type" == "INT" || "$type" == "INTEGER" ]] && types+=("int") || types+=("string")
-        if [[ "$marker" == "PK" ]]; then ((pk_count++)); fi
-    done
-
-    (( pk_count == 1 )) || { echo "Define exactly one PRIMARY KEY."; return 1; }
-    mkdir -- "$table_dir" || return 1
-    : > "$table_dir/data"
-    for ((i=0; i<${#names[@]}; i++)); do
-        if [[ "${definitions[i]}" == *" PK" ]]; then
-            printf '%s:%s:PK\n' "${names[i]}" "${types[i]}" >> "$table_dir/metadata"
-        else
-            printf '%s:%s\n' "${names[i]}" "${types[i]}" >> "$table_dir/metadata"
+    IFS=',' read -r -a parts <<< "$columns"
+    for definition in "${parts[@]}"; do
+        sqlTrim "$definition"
+        sqlMatch "$REPLY" "^($SQL_IDENTIFIER)[[:space:]]+([[:alpha:]]+)([[:space:]]+PRIMARY[[:space:]]+KEY)?$" ||
+            { sqlSyntaxError; return; }
+        column="${BASH_REMATCH[1]}"
+        type="${BASH_REMATCH[2],,}"
+        marker="${BASH_REMATCH[3]}"
+        case "$type" in
+            int|integer) type=int ;;
+            string|text) type=string ;;
+            *) showInvalidInput "Unsupported datatype for '$column'."; return 1 ;;
+        esac
+        if [[ -n "$marker" ]]; then
+            type+=":PK"
         fi
+        schema+=("$column:$type")
     done
+
+    createTableWithSchema "$DB_PATH/$SQL_CURRENT_DB" "$table" "${schema[@]}" || return 1
     echo "Table '$table' created."
+    pauseAfterMessage
 }
 
-sqlInsert()
+sqlParseDrop()
 {
-    local table="$1"; shift
-    local value record=""
-    local -a values=("$@")
-    TABLE_DIR="$DB_PATH/$SQL_CURRENT_DB/$table"
-    isTableDirectory "$TABLE_DIR" || { echo "Table does not exist."; return 1; }
-    loadTableMetadata || return 1
-    (( ${#values[@]} == ${#TABLE_COLUMNS[@]} )) ||
-        { echo "Expected ${#TABLE_COLUMNS[@]} values, received ${#values[@]}."; return 1; }
-    loadTableKeys || return 1
-    for ((i=0; i<${#values[@]}; i++)); do
-        validateValue "${values[i]}" "${TABLE_TYPES[i]}" || return 1
-        [[ "${values[i]}" != *"|"* ]] || { echo "Values cannot contain |."; return 1; }
-        if (( i == TABLE_PK_INDEX )); then
-            key="${values[i]}"
-            [[ "${TABLE_TYPES[i]}" != int ]] || normalizeIntegerKey key
-            [[ -z "${TABLE_KEYS[$key]+x}" ]] || { echo "Duplicate primary key."; return 1; }
+    sqlMatch "$1" "^(DATABASE|TABLE)[[:space:]]+($SQL_IDENTIFIER)$" || { sqlSyntaxError; return; }
+    local object="${BASH_REMATCH[1]^^}" name="${BASH_REMATCH[2]}"
+    if [[ "$object" == DATABASE ]]; then
+        dropDatabase "$name" || return 1
+        if [[ "$SQL_CURRENT_DB" == "$name" ]]; then
+            SQL_CURRENT_DB=""
         fi
-        (( i == 0 )) || record+="|"
-        record+="${values[i]}"
-    done
-    printf '%s\n' "$record" >> "$TABLE_DIR/data" || return 1
-    clearTableKeys
-    echo "1 record inserted."
+    else
+        sqlRequireDatabase || return 1
+        dropTable "$DB_PATH/$SQL_CURRENT_DB" "$name"
+    fi
 }
 
-sqlUpdate()
+sqlParseInsert()
 {
-    local table="$1" set_col="$2" new_value="$3" where_col="$4" where_value="$5"
-    local set_index=-1 where_index=-1 line updated=0 temp_file
-    local -a fields=()
-    TABLE_DIR="$DB_PATH/$SQL_CURRENT_DB/$table"
-    isTableDirectory "$TABLE_DIR" || { echo "Table does not exist."; return 1; }
-    loadTableMetadata || return 1
-    for ((i=0; i<${#TABLE_COLUMNS[@]}; i++)); do
-        [[ "${TABLE_COLUMNS[i]}" == "$set_col" ]] && set_index=$i
-        [[ "${TABLE_COLUMNS[i]}" == "$where_col" ]] && where_index=$i
-    done
-    (( set_index >= 0 && where_index >= 0 )) || { echo "Unknown column."; return 1; }
-    validateValue "$new_value" "${TABLE_TYPES[set_index]}" || return 1
-    validateValue "$where_value" "${TABLE_TYPES[where_index]}" || return 1
-    (( set_index != TABLE_PK_INDEX )) || { echo "Updating the primary key is not supported."; return 1; }
+    local value
+    local -a parts=() fields=()
 
-    temp_file=$(mktemp -- "$TABLE_DIR/data.XXXXXX") || return 1
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        IFS='|' read -r -a fields <<< "$line"
-        if (( ${#fields[@]} == ${#TABLE_COLUMNS[@]} )) && [[ "${fields[where_index]}" == "$where_value" ]]; then
-            fields[set_index]="$new_value"
-            ((updated++))
-            (IFS='|'; printf '%s\n' "${fields[*]}") >> "$temp_file"
-        else
-            printf '%s\n' "$line" >> "$temp_file"
-        fi
-    done < "$TABLE_DIR/data"
-    mv -- "$temp_file" "$TABLE_DIR/data" || { rm -f "$temp_file"; return 1; }
-    clearTableKeys
-    printf '%s record(s) updated.\n' "$updated"
+    sqlMatch "$1" "^INTO[[:space:]]+($SQL_IDENTIFIER)[[:space:]]+VALUES[[:space:]]*\((.*)\)$" ||
+        { sqlSyntaxError; return; }
+    local table="${BASH_REMATCH[1]}" values="${BASH_REMATCH[2]}"
+    sqlRequireDatabase || return 1
+
+    IFS=',' read -r -a parts <<< "$values"
+    for value in "${parts[@]}"; do
+        sqlTrim "$value"
+        sqlUnquote "$REPLY"
+        fields+=("$REPLY")
+    done
+    insertRecord "$DB_PATH/$SQL_CURRENT_DB" "$table" "${fields[@]}"
+}
+
+# SELECT and DELETE share the optional WHERE grammar.
+# The regex captures the table and column. REPLY holds the unquoted value.
+sqlParseTableFilter()
+{
+    local arguments="$1" prefix="$2"
+    local where="[[:space:]]+WHERE[[:space:]]+($SQL_IDENTIFIER)[[:space:]]*=[[:space:]]*(.*)"
+    sqlMatch "$arguments" "^$prefix[[:space:]]+($SQL_IDENTIFIER)($where)?$" ||
+        { sqlSyntaxError; return; }
+    sqlUnquote "${BASH_REMATCH[4]}"
+    sqlRequireDatabase
+}
+
+sqlParseSelect()
+{
+    sqlParseTableFilter "$1" '\*[[:space:]]+FROM' || return
+    selectRecord "$DB_PATH/$SQL_CURRENT_DB" "${BASH_REMATCH[1]}" "${BASH_REMATCH[3]}" "$REPLY" &&
+        printf '\n'
+}
+
+sqlParseUpdate()
+{
+    local assignment="($SQL_IDENTIFIER)[[:space:]]*=[[:space:]]*"
+
+    sqlMatch "$1" "^($SQL_IDENTIFIER)[[:space:]]+SET[[:space:]]+${assignment}([^[:space:]]+)[[:space:]]+WHERE[[:space:]]+${assignment}(.*)$" ||
+        { sqlSyntaxError; return; }
+    local table="${BASH_REMATCH[1]}" set_column="${BASH_REMATCH[2]}" new_value="${BASH_REMATCH[3]}"
+    local condition_column="${BASH_REMATCH[4]}" condition_value="${BASH_REMATCH[5]}"
+    sqlRequireDatabase || return 1
+
+    sqlUnquote "$new_value"
+    new_value="$REPLY"
+    sqlUnquote "$condition_value"
+    updateRecordsWhere "$DB_PATH/$SQL_CURRENT_DB" "$table" "$set_column" "$new_value" "$condition_column" "$REPLY"
+}
+
+sqlParseDelete()
+{
+    sqlParseTableFilter "$1" FROM || return
+    local table="${BASH_REMATCH[1]}" column="${BASH_REMATCH[3]}"
+
+    if [[ -n "$column" ]]; then
+        deleteRecord "$DB_PATH/$SQL_CURRENT_DB" "$table" where "$column" "$REPLY"
+    else
+        deleteRecord "$DB_PATH/$SQL_CURRENT_DB" "$table" all
+    fi
+}
+
+sqlParseUse()
+{
+    local name="$1"
+
+    requireExistingDatabase "$name" || return 1
+    SQL_CURRENT_DB="$name"
+    echo "Using database '$name'."
+    pauseAfterMessage
+}
+
+sqlParseShow()
+{
+    case "${1^^}" in
+        DATABASES) listDatabases ;;
+        TABLES) sqlRequireDatabase && listTables "$DB_PATH/$SQL_CURRENT_DB" ;;
+        *) sqlSyntaxError; return ;;
+    esac && printf '\n'
 }
 
 sqlExecute()
 {
-    local command="$1" name rest table cols def col type marker values where_col where_value set_col set_value
-    local -a parts=() defs=() vals=()
+    local command verb arguments
 
-    sqlTrim "$command"; command="$REPLY"
-    command="${command%;}"
-    sqlTrim "$command"; command="$REPLY"
+    sqlTrim "$1"
+    command="${REPLY%;}"
+    verb="${command%%[[:space:]]*}"
+    sqlTrim "${command#"$verb"}"
+    arguments="$REPLY"
 
-    if [[ "$command" =~ ^([Ss][Hh][Oo][Ww])[[:space:]]+([Dd][Aa][Tt][Aa][Bb][Aa][Ss][Ee][Ss]|[Tt][Aa][Bb][Ll][Ee][Ss])$ ]]; then
-        if [[ "${BASH_REMATCH[2],,}" == databases ]]; then listDatabases; else sqlRequireDatabase && listTables "$DB_PATH/$SQL_CURRENT_DB"; fi
-    elif [[ "$command" =~ ^[Cc][Rr][Ee][Aa][Tt][Ee][[:space:]]+[Dd][Aa][Tt][Aa][Bb][Aa][Ss][Ee][[:space:]]+([a-zA-Z_][a-zA-Z0-9_]*)$ ]]; then
-        name="${BASH_REMATCH[1]}"
-        [[ ! -d "$DB_PATH/$name" ]] || { echo "Database already exists."; return 1; }
-        mkdir -p -- "$DB_PATH/$name" && echo "Database '$name' created."
-    elif [[ "$command" =~ ^[Dd][Rr][Oo][Pp][[:space:]]+[Dd][Aa][Tt][Aa][Bb][Aa][Ss][Ee][[:space:]]+([a-zA-Z_][a-zA-Z0-9_]*)$ ]]; then
-        name="${BASH_REMATCH[1]}"
-        [[ -d "$DB_PATH/$name" ]] || { echo "Database does not exist."; return 1; }
-        rm -r -- "$DB_PATH/$name" && { [[ "$SQL_CURRENT_DB" != "$name" ]] || SQL_CURRENT_DB=""; echo "Database dropped."; }
-    elif [[ "$command" =~ ^[Uu][Ss][Ee][[:space:]]+([a-zA-Z_][a-zA-Z0-9_]*)$ ]]; then
-        name="${BASH_REMATCH[1]}"
-        [[ -d "$DB_PATH/$name" ]] || { echo "Database does not exist."; return 1; }
-        SQL_CURRENT_DB="$name"; echo "Using database '$name'."
-    elif [[ "$command" =~ ^[Cc][Rr][Ee][Aa][Tt][Ee][[:space:]]+[Tt][Aa][Bb][Ll][Ee][[:space:]]+([a-zA-Z_][a-zA-Z0-9_]*)[[:space:]]*\((.*)\)$ ]]; then
-        table="${BASH_REMATCH[1]}"; cols="${BASH_REMATCH[2]}"
-        IFS=',' read -r -a parts <<< "$cols"
-        for def in "${parts[@]}"; do
-            read -r col type marker extra <<< "$def"
-            col="${col//[[:space:]]/}"
-            type="${type^^}"
-            marker=""
-            [[ "${def^^}" == *"PRIMARY KEY"* ]] && marker="PK"
-            defs+=("$col $type $marker")
-        done
-        sqlCreateTable "$table" "${defs[@]}"
-    elif [[ "$command" =~ ^[Dd][Rr][Oo][Pp][[:space:]]+[Tt][Aa][Bb][Ll][Ee][[:space:]]+([a-zA-Z_][a-zA-Z0-9_]*)$ ]]; then
-        sqlRequireDatabase || return 1
-        table="${BASH_REMATCH[1]}"
-        TABLE_DIR="$DB_PATH/$SQL_CURRENT_DB/$table"
-        isTableDirectory "$TABLE_DIR" || { echo "Table does not exist."; return 1; }
-        rm -r -- "$TABLE_DIR" && echo "Table dropped."
-    elif [[ "$command" =~ ^[Ii][Nn][Ss][Ee][Rr][Tt][[:space:]]+[Ii][Nn][Tt][Oo][[:space:]]+([a-zA-Z_][a-zA-Z0-9_]*)[[:space:]]+[Vv][Aa][Ll][Uu][Ee][Ss][[:space:]]*\((.*)\)$ ]]; then
-        table="${BASH_REMATCH[1]}"; values="${BASH_REMATCH[2]}"
-        IFS=',' read -r -a parts <<< "$values"
-        for value in "${parts[@]}"; do
-            sqlTrim "$value"; value="$REPLY"; sqlUnquote "$value"; vals+=("$REPLY")
-        done
-        sqlRequireDatabase && sqlInsert "$table" "${vals[@]}"
-    elif [[ "$command" =~ ^[Ss][Ee][Ll][Ee][Cc][Tt][[:space:]]+\*[[:space:]]+[Ff][Rr][Oo][Mm][[:space:]]+([a-zA-Z_][a-zA-Z0-9_]*)([[:space:]]+[Ww][Hh][Ee][Rr][Ee][[:space:]]+([a-zA-Z_][a-zA-Z0-9_]*)[[:space:]]*=[[:space:]]*(.*))?$ ]]; then
-        table="${BASH_REMATCH[1]}"; where_col="${BASH_REMATCH[3]}"; where_value="${BASH_REMATCH[4]}"
-        sqlRequireDatabase || return 1
-        if [[ -n "$where_col" ]]; then sqlUnquote "$where_value"; selectRecord "$DB_PATH/$SQL_CURRENT_DB" "$table" "$where_col" "$REPLY"
-        else selectRecord "$DB_PATH/$SQL_CURRENT_DB" "$table"
-        fi
-    elif [[ "$command" =~ ^[Dd][Ee][Ll][Ee][Tt][Ee][[:space:]]+[Ff][Rr][Oo][Mm][[:space:]]+([a-zA-Z_][a-zA-Z0-9_]*)([[:space:]]+[Ww][Hh][Ee][Rr][Ee][[:space:]]+([a-zA-Z_][a-zA-Z0-9_]*)[[:space:]]*=[[:space:]]*(.*))?$ ]]; then
-        table="${BASH_REMATCH[1]}"; where_col="${BASH_REMATCH[3]}"; where_value="${BASH_REMATCH[4]}"
-        sqlRequireDatabase || return 1
-        if [[ -n "$where_col" ]]; then sqlUnquote "$where_value"; deleteRecord "$DB_PATH/$SQL_CURRENT_DB" "$table" where "$where_col" "$REPLY"
-        else deleteRecord "$DB_PATH/$SQL_CURRENT_DB" "$table" all
-        fi
-    elif [[ "$command" =~ ^[Uu][Pp][Dd][Aa][Tt][Ee][[:space:]]+([a-zA-Z_][a-zA-Z0-9_]*)[[:space:]]+[Ss][Ee][Tt][[:space:]]+([a-zA-Z_][a-zA-Z0-9_]*)[[:space:]]*=[[:space:]]*([^[:space:]]+)[[:space:]]+[Ww][Hh][Ee][Rr][Ee][[:space:]]+([a-zA-Z_][a-zA-Z0-9_]*)[[:space:]]*=[[:space:]]*(.*)$ ]]; then
-        table="${BASH_REMATCH[1]}"; set_col="${BASH_REMATCH[2]}"; set_value="${BASH_REMATCH[3]}"
-        where_col="${BASH_REMATCH[4]}"; where_value="${BASH_REMATCH[5]}"
-        sqlUnquote "$set_value"; set_value="$REPLY"; sqlUnquote "$where_value"; where_value="$REPLY"
-        sqlRequireDatabase && sqlUpdate "$table" "$set_col" "$set_value" "$where_col" "$where_value"
-    elif [[ -z "$command" ]]; then
-        return 0
-    else
-        echo "Syntax error or unsupported SQL command."
-        return 2
-    fi
+    case "${verb^^}" in
+        CREATE) sqlParseCreate "$arguments" ;;
+        DROP)   sqlParseDrop "$arguments" ;;
+        INSERT) sqlParseInsert "$arguments" ;;
+        SELECT) sqlParseSelect "$arguments" ;;
+        UPDATE) sqlParseUpdate "$arguments" ;;
+        DELETE) sqlParseDelete "$arguments" ;;
+        USE)    sqlParseUse "$arguments" ;;
+        SHOW)   sqlParseShow "$arguments" ;;
+        "")     return 0 ;;
+        *)      sqlSyntaxError ;;
+    esac
 }
 
 sqlMode()
@@ -216,6 +220,7 @@ sqlMode()
     echo "SQL Mode (type EXIT to return to mode selection)."
     echo "Current SQL commands: CREATE/DROP DATABASE, SHOW DATABASES, USE,"
     echo "CREATE/DROP TABLE, SHOW TABLES, INSERT, SELECT, DELETE, UPDATE."
+    printf '\n'
     while true; do
         if [[ -n "$SQL_CURRENT_DB" ]]; then
             read -r -e -p "sql[$SQL_CURRENT_DB]> " command || break
